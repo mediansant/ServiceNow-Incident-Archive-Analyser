@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ServiceNow Archive Analyser</title>
+
+  <!-- Bootstrap 5 -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <!-- DataTables + Bootstrap 5 skin -->
+  <link rel="stylesheet" href="https://cdn.datatables.net/1.13.7/css/dataTables.bootstrap5.min.css">
+  <!-- Bootstrap Icons -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.min.css">
+
+  <style>
+    body { background-color: #f0f2f5; }
+
+    /* Loading overlay */
+    #loading-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      z-index: 9999;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Stat cards */
+    .stat-card .card-body { text-align: center; padding: .75rem; }
+    .stat-card .stat-value { font-size: 1.9rem; font-weight: 700; line-height: 1.1; }
+    .stat-card .stat-label { font-size: .78rem; opacity: .9; }
+
+    /* Flag badges */
+    .badge-sla    { background-color: #dc3545; }
+    .badge-child  { background-color: #fd7e14; }
+    .badge-attach { background-color: #0d6efd; }
+
+    /* Table tweaks */
+    #results-table td { vertical-align: middle; white-space: nowrap; }
+    #results-table td.desc { white-space: normal; max-width: 260px; }
+
+    /* Accordion open indicator */
+    .accordion-button:not(.collapsed) { font-weight: 600; }
+  </style>
+</head>
+
+<body>
+
+<!-- ── Navbar ─────────────────────────────────────────────────────────── -->
+<nav class="navbar navbar-dark bg-dark shadow">
+  <div class="container-fluid px-4">
+    <span class="navbar-brand fw-bold">
+      <i class="bi bi-archive-fill me-2"></i>ServiceNow Archive Analyser
+    </span>
+    <span class="badge bg-success fs-6 px-3 py-2">
+      <i class="bi bi-shield-check me-1"></i>READ-ONLY
+    </span>
+  </div>
+</nav>
+
+<!-- ── Loading overlay ───────────────────────────────────────────────── -->
+<div id="loading-overlay">
+  <div class="text-center text-white" style="max-width:420px;">
+    <div class="spinner-border mb-3" style="width:3.5rem;height:3.5rem;" role="status">
+      <span class="visually-hidden">Loading…</span>
+    </div>
+    <p class="fs-5 mb-2">Analysing incidents…</p>
+    <p id="progress-msg" class="text-white-50 mb-3" style="min-height:1.4em;">Connecting to instance…</p>
+    <div class="progress" style="height:6px;background:rgba(255,255,255,.2);">
+      <div id="progress-bar" class="progress-bar progress-bar-striped progress-bar-animated"
+           style="width:100%;"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Main content ──────────────────────────────────────────────────── -->
+<div class="container-fluid px-4 py-4" style="max-width:1400px; margin:0 auto;">
+
+  <!-- ── Config card ─────────────────────────────────────────────────── -->
+  <div class="card shadow-sm mb-4">
+    <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center py-3">
+      <span class="fw-semibold"><i class="bi bi-sliders2 me-2"></i>Configuration</span>
+      <small class="text-white-50">
+        <i class="bi bi-lock me-1"></i>Credentials are sent only to your instance — never stored.
+      </small>
+    </div>
+
+    <div class="card-body pb-4">
+      <form id="analyse-form" method="POST" action="/analyse" novalidate>
+
+        <!-- Error alert -->
+        {% if error %}
+        <div class="alert alert-danger alert-dismissible d-flex align-items-start mb-4" role="alert">
+          <i class="bi bi-exclamation-triangle-fill me-2 mt-1 flex-shrink-0"></i>
+          <div>{{ error }}</div>
+          <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+        {% endif %}
+
+        <div class="accordion" id="config-accordion">
+
+          <!-- ── Section 1: Connection ──────────────────────────────── -->
+          <div class="accordion-item">
+            <h2 class="accordion-header">
+              <button class="accordion-button" type="button"
+                      data-bs-toggle="collapse" data-bs-target="#sec-conn">
+                <i class="bi bi-plug-fill me-2 text-primary"></i>Connection &amp; Authentication
+              </button>
+            </h2>
+            <div id="sec-conn" class="accordion-collapse collapse show">
+              <div class="accordion-body">
+                <div class="row g-3">
+
+                  <div class="col-12">
+                    <label class="form-label fw-semibold">
+                      Instance URL <span class="text-danger">*</span>
+                    </label>
+                    <input type="url" name="instance" class="form-control form-control-lg"
+                           placeholder="https://yourco.service-now.com"
+                           value="{{ form_values.get('instance', defaults.instance) }}" required>
+                    <div class="form-text">Base URL of your ServiceNow instance.</div>
+                  </div>
+
+                  <div class="col-md-5">
+                    <label class="form-label fw-semibold">Username</label>
+                    <input type="text" name="user" class="form-control"
+                           placeholder="Basic auth username"
+                           value="{{ form_values.get('user', '') }}"
+                           autocomplete="username">
+                  </div>
+                  <div class="col-md-5">
+                    <label class="form-label fw-semibold">Password</label>
+                    <input type="password" name="password" class="form-control"
+                           placeholder="Basic auth password"
+                           autocomplete="current-password">
+                  </div>
+                  <div class="col-md-2 d-flex align-items-end">
+                    <span class="text-muted small pb-2">— or —</span>
+                  </div>
+
+                  <div class="col-12">
+                    <label class="form-label fw-semibold">Bearer / OAuth Token</label>
+                    <input type="password" name="token" class="form-control"
+                           placeholder="Token (takes precedence over username / password)"
+                           autocomplete="off">
+                  </div>
+
+                </div>
+              </div>
+            </div>
+          </div><!-- /Connection -->
+
+          <!-- ── Section 2: Filters ─────────────────────────────────── -->
+          <div class="accordion-item">
+            <h2 class="accordion-header">
+              <button class="accordion-button collapsed" type="button"
+                      data-bs-toggle="collapse" data-bs-target="#sec-filters">
+                <i class="bi bi-funnel-fill me-2 text-success"></i>Filter Criteria
+              </button>
+            </h2>
+            <div id="sec-filters" class="accordion-collapse collapse">
+              <div class="accordion-body">
+                <div class="row g-3">
+
+                  <div class="col-md-3">
+                    <label class="form-label fw-semibold">Resolved more than N days ago</label>
+                    <input type="number" name="resolved_days" class="form-control" min="1"
+                           value="{{ form_values.get('resolved_days', defaults.resolved_days) }}">
+                    <div class="form-text">Matches resolved_at or closed_at.</div>
+                  </div>
+
+                  <div class="col-md-3">
+                    <label class="form-label fw-semibold">No update for N days</label>
+                    <input type="number" name="updated_days" class="form-control" min="1"
+                           value="{{ form_values.get('updated_days', defaults.updated_days) }}">
+                    <div class="form-text">Matches sys_updated_on.</div>
+                  </div>
+
+                  <div class="col-md-3">
+                    <label class="form-label fw-semibold">Gate mode</label>
+                    <select name="mode" class="form-select">
+                      <option value="all"
+                        {{ 'selected' if form_values.get('mode', 'all') == 'all' }}>
+                        AND — must meet both thresholds
+                      </option>
+                      <option value="any"
+                        {{ 'selected' if form_values.get('mode') == 'any' }}>
+                        OR — meets either threshold
+                      </option>
+                    </select>
+                  </div>
+
+                  <div class="col-md-3">
+                    <label class="form-label fw-semibold">States to include</label>
+                    <input type="text" name="states" class="form-control"
+                           value="{{ form_values.get('states', defaults.states) }}"
+                           placeholder="6,7">
+                    <div class="form-text">1=New, 2=In Progress, 3=On Hold,<br>6=Resolved, 7=Closed, 8=Cancelled.</div>
+                  </div>
+
+                  <div class="col-md-3">
+                    <label class="form-label fw-semibold">Exclude priorities</label>
+                    <input type="text" name="exclude_priority" class="form-control"
+                           value="{{ form_values.get('exclude_priority', defaults.exclude_priority) }}"
+                           placeholder="1,2">
+                    <div class="form-text">1=Critical, 2=High, 3=Moderate, 4=Low.<br>Leave blank to include all.</div>
+                  </div>
+
+                  <div class="col-md-4">
+                    <label class="form-label fw-semibold">
+                      Categories <span class="text-muted fw-normal small">(optional)</span>
+                    </label>
+                    <input type="text" name="categories" class="form-control"
+                           value="{{ form_values.get('categories', '') }}"
+                           placeholder="network,hardware,software">
+                    <div class="form-text">Leave blank for all categories.</div>
+                  </div>
+
+                  <div class="col-md-5">
+                    <label class="form-label fw-semibold">
+                      Assignment groups <span class="text-muted fw-normal small">(optional)</span>
+                    </label>
+                    <input type="text" name="groups" class="form-control"
+                           value="{{ form_values.get('groups', '') }}"
+                           placeholder="Network Operations,Desktop Support">
+                    <div class="form-text">Leave blank for all groups.</div>
+                  </div>
+
+                  <div class="col-12">
+                    <div class="form-check">
+                      <input class="form-check-input" type="checkbox" name="include_attachments"
+                             id="chk-attachments"
+                             {{ 'checked' if form_values.get('include_attachments') == 'on' }}>
+                      <label class="form-check-label" for="chk-attachments">
+                        Include incidents with attachments as candidates
+                        <span class="text-muted small">
+                          (excluded by default — attachments make archiving riskier)
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+            </div>
+          </div><!-- /Filters -->
+
+          <!-- ── Section 3: Scope ───────────────────────────────────── -->
+          <div class="accordion-item">
+            <h2 class="accordion-header">
+              <button class="accordion-button collapsed" type="button"
+                      data-bs-toggle="collapse" data-bs-target="#sec-scope">
+                <i class="bi bi-layers-fill me-2 text-warning"></i>Scope
+              </button>
+            </h2>
+            <div id="sec-scope" class="accordion-collapse collapse">
+              <div class="accordion-body">
+                <div class="row g-3">
+                  <div class="col-md-3">
+                    <label class="form-label fw-semibold">Max incidents to evaluate</label>
+                    <input type="number" name="limit" class="form-control" min="1" max="50000"
+                           value="{{ form_values.get('limit', defaults.limit) }}">
+                    <div class="form-text">Capped at 50,000 per UI run.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div><!-- /Scope -->
+
+        </div><!-- /accordion -->
+
+        <div class="mt-4 d-flex gap-2 align-items-center">
+          <button type="submit" class="btn btn-primary btn-lg px-5">
+            <i class="bi bi-search me-2"></i>Analyse
+          </button>
+          <button type="reset" class="btn btn-outline-secondary btn-lg">
+            <i class="bi bi-arrow-counterclockwise me-1"></i>Reset
+          </button>
+          <span class="text-muted small ms-2">
+            <i class="bi bi-info-circle me-1"></i>
+            For large datasets, use the <code>python main.py</code> CLI which writes directly to a file.
+          </span>
+        </div>
+
+      </form>
+    </div>
+  </div><!-- /Config card -->
+
+  <!-- ── Results ─────────────────────────────────────────────────────── -->
+  {% if results is not none %}
+  <div id="results-section">
+
+    <!-- Stat cards -->
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-sm-4 col-md-2">
+        <div class="card stat-card text-bg-primary shadow-sm h-100">
+          <div class="card-body">
+            <div class="stat-value">{{ "{:,}".format(stats.total_evaluated) }}</div>
+            <div class="stat-label">Evaluated</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-6 col-sm-4 col-md-2">
+        <div class="card stat-card text-bg-success shadow-sm h-100">
+          <div class="card-body">
+            <div class="stat-value">{{ "{:,}".format(stats.candidates) }}</div>
+            <div class="stat-label">Candidates</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-6 col-sm-4 col-md-2">
+        <div class="card stat-card text-bg-warning shadow-sm h-100">
+          <div class="card-body">
+            <div class="stat-value">{{ "{:,}".format(stats.flagged) }}</div>
+            <div class="stat-label">Flagged</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-6 col-sm-4 col-md-2">
+        <div class="card stat-card text-bg-danger shadow-sm h-100">
+          <div class="card-body">
+            <div class="stat-value">{{ "{:,}".format(stats.sla_breaches) }}</div>
+            <div class="stat-label">SLA Breaches</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-6 col-sm-4 col-md-2">
+        <div class="card stat-card shadow-sm h-100" style="background:#fd7e14;color:#fff;">
+          <div class="card-body">
+            <div class="stat-value">{{ "{:,}".format(stats.open_child_tasks) }}</div>
+            <div class="stat-label">Open Child Tasks</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-6 col-sm-4 col-md-2">
+        <div class="card stat-card text-bg-secondary shadow-sm h-100">
+          <div class="card-body">
+            <div class="stat-value">{{ "{:,}".format(stats.with_attachments) }}</div>
+            <div class="stat-label">With Attachments</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Query info bar -->
+    <div class="alert alert-light border mb-3 py-2 d-flex flex-wrap gap-3 align-items-center">
+      <span>
+        <i class="bi bi-code-slash me-1 text-muted"></i>
+        <strong>Server query:</strong> <code>{{ stats.query }}</code>
+      </span>
+      <span class="text-muted">·</span>
+      <span class="text-muted small">
+        {{ "{:,}".format(stats.excluded_by_filter) }} records excluded by local age/staleness filter
+      </span>
+    </div>
+
+    <!-- Table card -->
+    <div class="card shadow-sm">
+      <div class="card-header d-flex justify-content-between align-items-center py-3">
+        <span class="fw-semibold">
+          <i class="bi bi-table me-2"></i>
+          Archive Candidates
+          <span class="badge bg-secondary ms-1">{{ "{:,}".format(stats.candidates) }}</span>
+        </span>
+        <div class="d-flex gap-2">
+          <button class="btn btn-sm btn-outline-success" onclick="downloadCSV()" {% if not results %}disabled{% endif %}>
+            <i class="bi bi-filetype-csv me-1"></i>Download CSV
+          </button>
+          <button class="btn btn-sm btn-outline-primary" onclick="downloadJSON()" {% if not results %}disabled{% endif %}>
+            <i class="bi bi-filetype-json me-1"></i>Download JSON
+          </button>
+        </div>
+      </div>
+
+      <div class="card-body p-0">
+        {% if results %}
+        <div class="table-responsive">
+          <table id="results-table" class="table table-sm table-hover mb-0">
+            <thead class="table-dark">
+              <tr>
+                <th>Number</th>
+                <th>Short Description</th>
+                <th>State</th>
+                <th>Priority</th>
+                <th>Resolved</th>
+                <th>Last Updated</th>
+                <th>Assigned To</th>
+                <th>Assignment Group</th>
+                <th>Flags</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in results %}
+              <tr>
+                <td>
+                  <a href="{{ instance_url }}/incident.do?sys_id={{ row.sys_id }}"
+                     target="_blank" rel="noopener"
+                     class="fw-semibold text-decoration-none">
+                    {{ row.number }}
+                  </a>
+                </td>
+                <td class="desc text-muted small">{{ row.short_description }}</td>
+                <td>{{ row.state }}</td>
+                <td>{{ row.priority }}</td>
+                <td>{{ row.resolved_at }}</td>
+                <td>{{ row.last_updated }}</td>
+                <td class="small">{{ row.assigned_to }}</td>
+                <td class="small">{{ row.assignment_group }}</td>
+                <td>
+                  {% for flag in row.flags.split(', ') if flag %}
+                    {% if 'SLA' in flag %}
+                      <span class="badge badge-sla me-1">{{ flag }}</span>
+                    {% elif 'child' in flag %}
+                      <span class="badge badge-child me-1">{{ flag }}</span>
+                    {% else %}
+                      <span class="badge badge-attach me-1">{{ flag }}</span>
+                    {% endif %}
+                  {% endfor %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        {% else %}
+        <div class="py-5 text-center text-muted">
+          <i class="bi bi-inbox fs-1 d-block mb-2 opacity-50"></i>
+          <p class="mb-0">No archive candidates found matching the specified criteria.</p>
+          <small>Try relaxing the filter thresholds (e.g. reduce --resolved-days).</small>
+        </div>
+        {% endif %}
+      </div>
+    </div><!-- /table card -->
+
+  </div><!-- /results-section -->
+  {% endif %}
+
+</div><!-- /container -->
+
+<!-- ── Scripts ─────────────────────────────────────────────────────────── -->
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.7/js/jquery.dataTables.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.7/js/dataTables.bootstrap5.min.js"></script>
+
+<script>
+// ── Show overlay on manual form submit (validation errors return instantly) ──
+document.getElementById('analyse-form').addEventListener('submit', function () {
+  // Brief delay so browser can send the POST before we cover it
+  setTimeout(function () {
+    document.getElementById('loading-overlay').style.display = 'flex';
+  }, 50);
+});
+
+// ── If a job is already running (page returned with job_id), start polling ──
+{% if job_id %}
+(function () {
+  const overlay = document.getElementById('loading-overlay');
+  const msgEl   = document.getElementById('progress-msg');
+  overlay.style.display = 'flex';
+
+  function poll() {
+    fetch('/status/{{ job_id }}')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.progress) msgEl.textContent = data.progress;
+
+        if (data.status === 'complete') {
+          // Navigate to the result page — Flask renders full HTML with results
+          window.location.href = '/result/{{ job_id }}';
+
+        } else if (data.status === 'error') {
+          overlay.style.display = 'none';
+          const alert = document.createElement('div');
+          alert.className = 'alert alert-danger alert-dismissible mt-3';
+          alert.innerHTML =
+            '<i class="bi bi-exclamation-triangle-fill me-2"></i>' +
+            (data.error || 'An error occurred.') +
+            '<button type="button" class="btn-close" data-bs-dismiss="alert"></button>';
+          document.querySelector('.card-body').prepend(alert);
+
+        } else {
+          setTimeout(poll, 2000);
+        }
+      })
+      .catch(function () {
+        // Network blip — retry
+        setTimeout(poll, 3000);
+      });
+  }
+
+  poll();
+})();
+{% endif %}
+
+// ── Scroll to results after navigating to /result/<job_id> ─────────────
+{% if results is not none %}
+document.addEventListener('DOMContentLoaded', function () {
+  const section = document.getElementById('results-section');
+  if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+{% endif %}
+
+// ── DataTable init ──────────────────────────────────────────────────────
+{% if results %}
+$(document).ready(function () {
+  $('#results-table').DataTable({
+    pageLength: 25,
+    lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, 'All']],
+    order: [[4, 'asc']],   // Sort by Resolved date ascending
+    columnDefs: [
+      { orderable: false, targets: [1, 8] },   // Description and Flags
+      { type: 'date', targets: [4, 5] }
+    ],
+    language: {
+      emptyTable: 'No archive candidates found.',
+      search: 'Search candidates:'
+    }
+  });
+});
+{% endif %}
+
+// ── Client-side downloads (no extra server round-trip) ─────────────────
+const _data = {{ results | tojson if results is not none else 'null' }};
+
+function downloadCSV() {
+  if (!_data || !_data.length) return;
+  const cols = [
+    'number', 'short_description', 'state', 'priority',
+    'resolved_at', 'last_updated', 'assigned_to', 'assignment_group',
+    'category', 'flags', 'sys_id'
+  ];
+  const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const rows = _data.map(r => cols.map(c => esc(r[c])).join(','));
+  _save([cols.join(','), ...rows].join('\r\n'), _fname('csv'), 'text/csv');
+}
+
+function downloadJSON() {
+  if (!_data) return;
+  _save(JSON.stringify(_data, null, 2), _fname('json'), 'application/json');
+}
+
+function _fname(ext) {
+  const ts = new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '');
+  return `sn_archive_candidates_${ts}.${ext}`;
+}
+
+function _save(content, filename, type) {
+  const blob = new Blob([content], { type });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+# Credentials — never commit
+.env
+
+# Local config (use config.yaml.example as the template)
+config.yaml
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Report output files
+sn_archive_candidates_*.txt
+sn_archive_candidates_*.csv
+sn_archive_candidates_*.json
+
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+*.swp

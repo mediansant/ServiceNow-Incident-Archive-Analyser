@@ -1,0 +1,53 @@
+# config.yaml.example — supply defaults for sn_archive_analyser.
+# CLI flags always override values set here.
+# Copy to config.yaml and adjust as needed.
+
+# --- Connection (prefer .env for credentials) ---
+# instance: https://yourco.service-now.com
+# user: your_username
+# password: your_password
+# token: your_bearer_token
+
+# --- Filter criteria ---
+
+# Incidents resolved/closed more than this many days ago
+resolved_days: 365
+
+# Incidents with no activity (sys_updated_on) for this many days
+updated_days: 180
+
+# State codes to include  (6=Resolved, 7=Closed, 8=Cancelled)
+states:
+  - "6"
+  - "7"
+
+# Priority codes to EXCLUDE  (1=Critical, 2=High)
+# Set to [] to include all priorities
+exclude_priority:
+  - "1"
+  - "2"
+
+# Limit to specific categories (empty = all)
+categories: []
+# categories:
+#   - network
+#   - hardware
+
+# Limit to specific assignment groups (empty = all)
+groups: []
+# groups:
+#   - "Network Operations"
+#   - "Desktop Support"
+
+# Include incidents with attachments as candidates?
+# false (default) = exclude them (safer); true = include and flag them
+include_attachments: false
+
+# "all" = meet BOTH resolved-days AND updated-days (default)
+# "any" = meet EITHER threshold
+mode: all
+
+# --- Output ---
+limit: 10000
+output: table         # table | csv | json
+# out_file: candidates.csv
